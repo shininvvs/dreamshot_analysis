@@ -83,3 +83,31 @@ button{font:inherit}
   .study aside{position:static;max-height:230px;border:1px solid var(--line);border-radius:10px;padding:6px;margin-bottom:16px}
   .callmap a{margin-left:0!important}
 }
+main,header,nav div,footer{max-width:1360px}
+.explorer{display:grid;grid-template-columns:400px minmax(0,1fr);gap:24px;align-items:start}
+.panel{position:sticky;top:48px;max-height:calc(100vh - 56px);overflow:auto;padding-right:4px}
+.panel h2{margin:0;border:0;padding:0}
+.diagram{font-size:14px}
+.row{display:flex;gap:8px}
+.row>.node{flex:1;min-width:0}
+.row.single{justify-content:center;margin-top:8px}
+.row.single>.node{flex:0 1 220px}
+.node{display:block;border:1.5px solid var(--line);border-radius:10px;padding:7px 8px;text-align:center;background:var(--bg);color:var(--fg);text-decoration:none;line-height:1.35}
+.node small{display:block;color:var(--mut);font-size:12px}
+.node:hover{border-color:var(--link)}
+.node.sel{border-color:var(--hot);box-shadow:0 0 0 2px var(--hot)}
+.node.refc{background:color-mix(in srgb,#e8973a 20%,var(--bg))}
+.node.shotc{background:color-mix(in srgb,#4a90e2 22%,var(--bg))}
+.node.textc{background:color-mix(in srgb,#4caf50 20%,var(--bg))}
+.node.aux{border-style:dashed}
+.node.title{background:transparent;border-style:dotted;margin-bottom:8px}
+.group{border:1.5px solid var(--line);border-radius:14px;padding:8px;background:var(--card)}
+.grouplabel{font-size:12px;color:var(--mut);text-align:center;margin-bottom:6px}
+.flowarrow{text-align:center;color:var(--mut);line-height:1.5}
+.flowarrow span{margin-left:8px;font-family:ui-monospace,monospace;font-size:11.5px}
+.lessonlink{margin-right:12px;display:inline-block}
+@media (max-width:900px){
+  .explorer{display:block}
+  .diagram{max-width:460px;margin:0 auto}
+  .panel{position:static;max-height:none;margin-top:24px;scroll-margin-top:48px}
+}

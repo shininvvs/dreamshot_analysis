@@ -4,6 +4,7 @@
 
 **보기: <https://shininvvs.github.io/dreamshot_analysis/>**
 
+- **구조 그림**: 모델 구조에서 상자를 누르면 그 부분의 코드와 설명 (상자 정의는 `src/data/nodes.js`)
 - **코드 따라 읽기**: 모델 코드 전체를 실행 순서대로 16개 강의로. 줄을 누르면 설명과 tensor 크기
 - **모델·논문**: 구조, 토큰 계산, attention·RoPE, 학습, 결과, 논문과 코드의 차이
 - **실습·퀴즈**: CPU에서 도는 축소판 `study/toy_dreamshot.py`
