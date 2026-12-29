@@ -1,0 +1,2013 @@
+{
+ "lessons": [
+  {
+   "id": "input",
+   "title": "입력 준비",
+   "goal": "이야기 파일에서 컷 6개를 꺼내, 모델에 넣을 레퍼런스와 글의 목록을 만드는 부분입니다. 여기는 평범한 Python입니다.",
+   "part": "A. 준비",
+   "blocks": [
+    {
+     "title": "이야기 하나씩 읽기",
+     "file": "model_inference/inference_dreamshot.py",
+     "start": 120,
+     "end": 127,
+     "lines": [
+      "for key, value in vistory_json.items():",
+      "    shot_key, shot_id = key, 0",
+      "    shot_id = int(shot_id)",
+      "    tmp_valid_prompts = value[\"prompt_cn\"]",
+      "    role_indices = value[\"role_indices\"]",
+      "    ref_prompts = value[\"ref_prompt_cn_format\"]",
+      "    ref_images_path = value['fg_url_list']",
+      "    ref_images = [Image.open(os.path.join(config.data_root, v)) for v in ref_images_path]"
+     ],
+     "notes": {
+      "3": {
+       "text": "컷마다 한 문장씩 담긴 list입니다. 이름은 prompt_cn, 즉 중국어 글입니다.",
+       "shape": null
+      },
+      "4": {
+       "text": "어느 컷에 어느 인물이 나오는지 담은 dict입니다. 예: {\"0\": [0, 1]} 은 첫 컷에 인물 0, 1.",
+       "shape": null
+      },
+      "5": {
+       "text": "인물마다의 설명 문장입니다.",
+       "shape": null
+      },
+      "7": {
+       "text": "list comprehension입니다. 경로 목록을 돌며 이미지를 하나씩 열어 새 list를 만듭니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "크기 맞추고 6개씩 묶기",
+     "file": "model_inference/inference_dreamshot.py",
+     "start": 149,
+     "end": 154,
+     "lines": [
+      "resized_ref_images = [resize_and_pad(img, (width, height)) for img in ref_images]",
+      "",
+      "total_time = 0.0",
+      "for start_idx in range(0, total_frames, config.target_frame):",
+      "    end_idx = min(start_idx + config.target_frame, total_frames)",
+      "    current_batch_indices = list(range(start_idx, end_idx))"
+     ],
+     "notes": {
+      "0": {
+       "text": "모든 레퍼런스를 출력 크기(1280×720)로 맞춥니다. 비율은 유지하고 남는 곳은 흰색으로 채웁니다.",
+       "shape": null
+      },
+      "3": {
+       "text": "range(0, 전체, 6) 은 0, 6, 12, … 를 만듭니다. 한 번에 컷 6개씩 생성합니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "이 묶음에 필요한 인물과 글 모으기",
+     "file": "model_inference/inference_dreamshot.py",
+     "start": 172,
+     "end": 189,
+     "lines": [
+      "current_roles = set()",
+      "no_role_indices = []",
+      "for i, global_idx in enumerate(current_batch_indices):",
+      "    role_key = str(global_idx)",
+      "    roles = role_indices.get(role_key, [])",
+      "    if len(roles) == 0:",
+      "        no_role_indices.append(i)",
+      "    for r in roles:",
+      "        current_roles.add(r)",
+      "sorted_roles = sorted(list(current_roles))",
+      "",
+      "print(f\"  -> No-character frame indices: {no_role_indices}\")",
+      "",
+      "batch_ref_images = [resized_ref_images[i] for i in sorted_roles]",
+      "print(f\"  -> Reference characters: {sorted_roles}\")",
+      "",
+      "batch_prompts = tmp_valid_prompts[start_idx-len(context_images):end_idx]",
+      "batch_ref_prompts = [ref_prompts[i] for i in sorted_roles] + context_prompts"
+     ],
+     "notes": {
+      "0": {
+       "text": "set은 중복이 저절로 없어지는 모음입니다.",
+       "shape": null
+      },
+      "4": {
+       "text": ".get(키, 기본값): 그 컷에 인물이 없으면 빈 list를 돌려줍니다.",
+       "shape": null
+      },
+      "6": {
+       "text": "인물이 없는 컷의 번호를 따로 적어 둡니다. 나중에 guidance를 다르게 줍니다.",
+       "shape": null
+      },
+      "9": {
+       "text": "인물 번호를 작은 순서로 정렬합니다. 레퍼런스가 이 순서로 들어갑니다.",
+       "shape": null
+      },
+      "13": {
+       "text": "이 묶음에 나오는 인물의 이미지만 고릅니다. 예: 3장.",
+       "shape": "3장"
+      },
+      "16": {
+       "text": "이번에 만들 컷들의 글입니다. [a:b] 는 a번부터 b번 앞까지.",
+       "shape": "6문장"
+      },
+      "17": {
+       "text": "list끼리의 + 는 이어 붙이기입니다. 인물 설명 뒤에, 이어 쓰기용 이전 컷의 글이 붙습니다.",
+       "shape": "3문장"
+      }
+     }
+    },
+    {
+     "title": "파이프라인 호출과 결과 저장",
+     "file": "model_inference/inference_dreamshot.py",
+     "start": 192,
+     "end": 216,
+     "lines": [
+      "outputs = pipe(",
+      "    prompt=batch_prompts,",
+      "    negative_prompt=config.negative_prompt,",
+      "    seed=config.seed, tiled=True,",
+      "    height=height, width=width,",
+      "    num_frames=1+(len(batch_prompts) -1)*4,",
+      "    cfg_scale=config.cfg_scale,",
+      "    sigma_shift=config.sigma_shift,",
+      "    reference_images=batch_ref_images if shot_mode == \"ref2shot\" else None,",
+      "    context_images=context_images,",
+      "    ref_prompts=batch_ref_prompts if shot_mode == \"ref2shot\" else None,",
+      "    no_role_indices=no_role_indices,",
+      "    img_cfg_scale=config.img_cfg_scale if len(batch_ref_images) > 0 else 1.0,",
+      "    num_inference_steps=config.num_inference_steps,",
+      ")",
+      "total_time += time.time() - start_time",
+      "",
+      "",
+      "grid_img = outputs[::4]",
+      "",
+      "grid_img_target = grid_img[len(context_images):]",
+      "",
+      "for img in grid_img_target:",
+      "    img.save(f\"{save_path}/{save_idx+1}.png\")",
+      "    generated_frames.append(img)"
+     ],
+     "notes": {
+      "0": {
+       "text": "객체를 함수처럼 부르면 그 class의 __call__ 이 실행됩니다. 다음 강의의 시작점입니다.",
+       "shape": null
+      },
+      "5": {
+       "text": "영상 VAE는 첫 프레임 1장 + 4장당 latent 1개입니다. 컷 6개면 21프레임이라고 알려 줘야 latent가 6개 생깁니다.",
+       "shape": "21"
+      },
+      "8": {
+       "text": "A if 조건 else B: 조건이 맞으면 A, 아니면 B.",
+       "shape": null
+      },
+      "12": {
+       "text": "레퍼런스를 얼마나 강조할지(1.5). 레퍼런스가 없으면 1.0으로 끕니다.",
+       "shape": null
+      },
+      "18": {
+       "text": "디코딩된 21장에서 4칸 건너 하나씩 꺼내 컷 6장을 얻습니다.",
+       "shape": "21장 → 6장"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "load",
+   "title": "모델 불러오기와 LoRA",
+   "goal": "추론을 시작하기 전에 세 모델(umT5, DiT, VAE)을 읽어 오고, 그 위에 DreamShot의 LoRA를 더합니다. DreamShot이 '새 구조'가 아니라 Wan2.1에 가중치를 덧붙인 것임이 여기서 보입니다.",
+   "part": "A. 준비",
+   "blocks": [
+    {
+     "title": "스크립트에서 모델 고르기",
+     "file": "model_inference/inference_dreamshot.py",
+     "start": 87,
+     "end": 106,
+     "lines": [
+      "if config.model_name == \"Wan2.1-T2V-A14B\":",
+      "    pipe = DreamShotPipeline.from_pretrained(",
+      "        torch_dtype=torch.bfloat16,",
+      "        device=\"cuda\",",
+      "        model_configs=[",
+      "            ModelConfig(model_id=\"Wan-AI/Wan2.1-T2V-14B\", origin_file_pattern=\"diffusion_pytorch_model*.safetensors\"),",
+      "            ModelConfig(model_id=\"Wan-AI/Wan2.1-T2V-14B\", origin_file_pattern=\"models_t5_umt5-xxl-enc-bf16.pth\"),",
+      "            ModelConfig(model_id=\"Wan-AI/Wan2.1-T2V-14B\", origin_file_pattern=\"Wan2.1_VAE.pth\"),",
+      "        ],",
+      "        tokenizer_config=ModelConfig(model_id=\"Wan-AI/Wan2.1-T2V-1.3B\", origin_file_pattern=\"google/umt5-xxl/\"),",
+      "    )",
+      "    pipe.dit.require_vae_embedding = True",
+      "    pipe.load_lora(pipe.dit, config.model_path, alpha=1)",
+      "    if config.rl_model_path != \"None\":",
+      "        pipe.load_lora(pipe.dit, config.rl_model_path, alpha=1)",
+      "    if config.lightx2v_model_path != \"None\":",
+      "        config.cfg_scale = 1",
+      "        config.img_cfg_scale = 1.5",
+      "        config.num_inference_steps = 4",
+      "        pipe.load_lora(pipe.dit, config.lightx2v_model_path, alpha=1)"
+     ],
+     "notes": {
+      "1": {
+       "text": "파이프라인 객체를 만듭니다. from_pretrained는 '저장된 가중치로부터 만들기'입니다.",
+       "shape": null
+      },
+      "2": {
+       "text": "가중치를 16비트 실수로 올립니다. 32비트보다 메모리가 절반입니다.",
+       "shape": null
+      },
+      "5": {
+       "text": "DiT: Wan2.1 T2V 14B의 원본 가중치.",
+       "shape": null
+      },
+      "6": {
+       "text": "글 인코더 umT5.",
+       "shape": null
+      },
+      "7": {
+       "text": "영상 VAE.",
+       "shape": null
+      },
+      "11": {
+       "text": "원래 T2V 모델은 이미지 조건을 안 받습니다. 이 값을 켜야 레퍼런스를 VAE로 인코딩하는 준비 단계가 동작합니다.",
+       "shape": null
+      },
+      "12": {
+       "text": "첫 번째 LoRA: DreamShot의 지도학습(SFT) 결과.",
+       "shape": null
+      },
+      "14": {
+       "text": "두 번째 LoRA: 논문의 RACL 단계 뒤의 가중치로 보입니다(파일 이름 rl).",
+       "shape": null
+      },
+      "17": {
+       "text": "4-step 가속 LoRA를 쓸 때는 설정값을 덮어씁니다: 글 CFG 끔, 레퍼런스 CFG 1.5, 4 step.",
+       "shape": null
+      },
+      "19": {
+       "text": "세 번째 LoRA: LightX2V의 4-step 증류 LoRA.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "from_pretrained 내부",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 146,
+     "end": 181,
+     "lines": [
+      "# Initialize pipeline",
+      "pipe = DreamShotPipeline(device=device, torch_dtype=torch_dtype)",
+      "if use_usp:",
+      "    from ..utils.xfuser import initialize_usp",
+      "    initialize_usp(device)",
+      "model_pool = pipe.download_and_load_models(model_configs, vram_limit)",
+      "",
+      "# Fetch models",
+      "pipe.text_encoder = model_pool.fetch_model(\"wan_video_text_encoder\")",
+      "dit = model_pool.fetch_model(\"wan_video_dit\", index=2)",
+      "if isinstance(dit, list):",
+      "    pipe.dit, pipe.dit2 = dit",
+      "else:",
+      "    pipe.dit = dit",
+      "pipe.vae = model_pool.fetch_model(\"wan_video_vae\")",
+      "pipe.image_encoder = model_pool.fetch_model(\"wan_video_image_encoder\")",
+      "pipe.motion_controller = model_pool.fetch_model(\"wan_video_motion_controller\")",
+      "vace = model_pool.fetch_model(\"wan_video_vace\", index=2)",
+      "if isinstance(vace, list):",
+      "    pipe.vace, pipe.vace2 = vace",
+      "else:",
+      "    pipe.vace = vace",
+      "pipe.vap = model_pool.fetch_model(\"wan_video_vap\")",
+      "pipe.audio_encoder = model_pool.fetch_model(\"wans2v_audio_encoder\")",
+      "pipe.animate_adapter = model_pool.fetch_model(\"wan_video_animate_adapter\")",
+      "",
+      "# Size division factor",
+      "if pipe.vae is not None:",
+      "    pipe.height_division_factor = pipe.vae.upsampling_factor * 2",
+      "    pipe.width_division_factor = pipe.vae.upsampling_factor * 2",
+      "",
+      "# Initialize tokenizer and processor",
+      "if tokenizer_config is not None:",
+      "    tokenizer_config.download_if_necessary()",
+      "    pipe.tokenizer = HuggingfaceTokenizer(name=tokenizer_config.path, seq_len=512, clean='whitespace')",
+      "if audio_processor_config is not None:"
+     ],
+     "notes": {
+      "1": {
+       "text": "빈 파이프라인을 만듭니다(__init__ 실행). 이때 scheduler와 준비 단계 목록이 정해집니다.",
+       "shape": null
+      },
+      "5": {
+       "text": "파일을 내려받고(없으면) 가중치를 보고 어떤 모델인지 알아내 객체를 만듭니다.",
+       "shape": null
+      },
+      "8": {
+       "text": "만들어진 모델을 파이프라인의 속성으로 하나씩 꽂습니다.",
+       "shape": null
+      },
+      "13": {
+       "text": "DiT. 이후 코드에서 pipe.dit, 또는 model_fn의 dit이 이것입니다.",
+       "shape": null
+      },
+      "14": {
+       "text": "VAE.",
+       "shape": null
+      },
+      "15": {
+       "text": "아래 항목들은 다른 Wan 변형을 위한 것입니다. DreamShot에서는 None입니다.",
+       "shape": null
+      },
+      "28": {
+       "text": "높이·너비는 VAE 축소(8) × patch(2) = 16의 배수여야 합니다.",
+       "shape": null
+      },
+      "34": {
+       "text": "글을 번호로 바꾸는 도구. 길이는 512로 고정합니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "LoRA를 가중치에 합치기",
+     "file": "diffsynth/utils/lora/general.py",
+     "start": 44,
+     "end": 66,
+     "lines": [
+      "def fuse_lora_to_base_model(self, model: torch.nn.Module, state_dict, alpha=1.0):",
+      "    updated_num = 0",
+      "    state_dict = self.convert_state_dict(state_dict)",
+      "    lora_layer_names = set([i.replace(\".lora_B.weight\", \"\") for i in state_dict if i.endswith(\".lora_B.weight\")])",
+      "    for name, module in model.named_modules():",
+      "        if name in lora_layer_names:",
+      "            weight_up = state_dict[name + \".lora_B.weight\"].to(device=self.device, dtype=self.torch_dtype)",
+      "            weight_down = state_dict[name + \".lora_A.weight\"].to(device=self.device, dtype=self.torch_dtype)",
+      "            if len(weight_up.shape) == 4:",
+      "                weight_up = weight_up.squeeze(3).squeeze(2)",
+      "                weight_down = weight_down.squeeze(3).squeeze(2)",
+      "                weight_lora = alpha * torch.mm(weight_up, weight_down).unsqueeze(2).unsqueeze(3)",
+      "            else:",
+      "                weight_lora = alpha * torch.mm(weight_up, weight_down)",
+      "            state_dict_base = module.state_dict()",
+      "            state_dict_base[\"weight\"] = state_dict_base[\"weight\"].to(device=self.device, dtype=self.torch_dtype) + weight_lora",
+      "            module.load_state_dict(state_dict_base)",
+      "            updated_num += 1",
+      "    print(f\"{updated_num} tensors are fused by LoRA. Fused LoRA layers cannot be cleared by `pipe.clear_lora()`.\")",
+      ""
+     ],
+     "notes": {
+      "0": {
+       "text": "load_lora가 결국 부르는 함수입니다(VRAM 관리를 켜지 않은 기본 실행).",
+       "shape": null
+      },
+      "4": {
+       "text": "모델 안의 모든 층을 이름과 함께 돕니다. 예: blocks.0.self_attn.q",
+       "shape": null
+      },
+      "5": {
+       "text": "LoRA 파일에 같은 이름이 있는 층만 고칩니다.",
+       "shape": null
+      },
+      "6": {
+       "text": "LoRA는 작은 행렬 두 개입니다. B는 (5120, r),",
+       "shape": "(5120, r)"
+      },
+      "7": {
+       "text": "A는 (r, 5120). r(rank)은 5120보다 훨씬 작습니다.",
+       "shape": "(r, 5120)"
+      },
+      "11": {
+       "text": "두 행렬을 곱하면 원래 가중치와 같은 크기의 '보정값'이 됩니다.",
+       "shape": "(5120, 5120)"
+      },
+      "15": {
+       "text": "원래 가중치에 보정값을 더합니다. 합친 뒤에는 LoRA가 따로 없고 그냥 새 가중치입니다.",
+       "shape": null
+      },
+      "16": {
+       "text": "층에 다시 저장합니다.",
+       "shape": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "pipe",
+   "title": "파이프라인과 생성 반복",
+   "goal": "DreamShotPipeline.__call__ 입니다. 입력을 dict에 담고, 준비 단계를 거친 뒤, 노이즈를 4번에 걸쳐 조금씩 그림으로 바꿉니다.",
+   "part": "A. 준비",
+   "blocks": [
+    {
+     "title": "레퍼런스 등록과 준비 단계",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 307,
+     "end": 320,
+     "lines": [
+      "if reference_images is not None:",
+      "    inputs_shared[\"context_images\"] = reference_images",
+      "    inputs_shared[\"reference_image_num\"] = len(reference_images)",
+      "if context_images is not None:",
+      "    inputs_shared[\"context_images\"] += context_images",
+      "    inputs_shared[\"context_image_num\"] = len(context_images)",
+      "if ref_prompts is not None:",
+      "    inputs_posi[\"prompt\"] = ref_prompts + inputs_posi[\"prompt\"]",
+      "",
+      "for unit in self.units:",
+      "    inputs_shared, inputs_posi, inputs_nega = self.unit_runner(unit, self, inputs_shared, inputs_posi, inputs_nega)",
+      "",
+      "# Denoise",
+      "self.load_models_to_device(self.in_iteration_models)"
+     ],
+     "notes": {
+      "0": {
+       "text": "None은 '값 없음'입니다. 레퍼런스가 있을 때만 실행합니다.",
+       "shape": null
+      },
+      "1": {
+       "text": "레퍼런스를 'context 이미지'라는 이름으로 넣습니다. 모델 입장에서는 앞에 붙는 조건 프레임입니다.",
+       "shape": null
+      },
+      "2": {
+       "text": "그중 앞의 몇 장이 레퍼런스인지 기억해 둡니다. 나중에 잘라 낼 때 씁니다.",
+       "shape": "3"
+      },
+      "7": {
+       "text": "글을 [인물 설명 3] + [컷 설명 6] 순서로 만듭니다. latent 순서와 똑같아야 합니다.",
+       "shape": "9문장"
+      },
+      "9": {
+       "text": "units는 '글 인코딩', '노이즈 만들기', 'VAE 인코딩' 같은 준비 작업의 목록입니다. 차례로 실행해 dict에 결과를 채웁니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "denoising 반복 시작",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 321,
+     "end": 332,
+     "lines": [
+      "models = {name: getattr(self, name) for name in self.in_iteration_models}",
+      "for progress_id, timestep in enumerate(progress_bar_cmd(self.scheduler.timesteps)):",
+      "    # Switch DiT if necessary",
+      "    if timestep.item() < switch_DiT_boundary * 1000 and self.dit2 is not None and not models[\"dit\"] is self.dit2:",
+      "        self.load_models_to_device(self.in_iteration_models_2)",
+      "        models[\"dit\"] = self.dit2",
+      "        models[\"vace\"] = self.vace2",
+      "",
+      "    # Timestep",
+      "    timestep = timestep.unsqueeze(0).to(dtype=self.torch_dtype, device=self.device)",
+      "",
+      "    # Inference"
+     ],
+     "notes": {
+      "0": {
+       "text": "dict comprehension. getattr(self, \"dit\") 는 self.dit 과 같습니다.",
+       "shape": null
+      },
+      "1": {
+       "text": "enumerate는 (몇 번째, 값) 을 함께 줍니다. timestep은 지금 노이즈가 얼마나 남았는지를 뜻합니다. 4-step이므로 4번 돕니다.",
+       "shape": null
+      },
+      "9": {
+       "text": "unsqueeze(0)은 길이 1인 축을 맨 앞에 추가합니다. 숫자 하나를 (1,) 모양으로 만듭니다.",
+       "shape": "() → (1,)"
+      }
+     }
+    },
+    {
+     "title": "모델 부르기",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 334,
+     "end": 343,
+     "lines": [
+      "noise_pred_posi = self.model_fn(**models, **inputs_shared, **inputs_posi, timestep=timestep)",
+      "if cfg_scale != 1.0:",
+      "    if cfg_merge:",
+      "        noise_pred_posi, noise_pred_nega = noise_pred_posi.chunk(2, dim=0)",
+      "    else:",
+      "        noise_pred_nega = self.model_fn(**models, **inputs_shared, **inputs_nega, timestep=timestep)",
+      "",
+      "if cfg_scale == 1.0 and img_cfg_scale != 1.0:",
+      "    noise_pred_img_nega = self.model_fn(**models, **inputs_shared, **inputs_posi, timestep=timestep, use_y_neg=True)",
+      "    img_cfg_scale_tensor = torch.full("
+     ],
+     "notes": {
+      "0": {
+       "text": "**dict 는 dict의 항목을 함수 인자로 풀어 넣는 문법입니다. 결과는 '지금 latent에서 빼야 할 방향' 예측입니다.",
+       "shape": "(1, 16, 6, 90, 160)"
+      },
+      "7": {
+       "text": "기본 설정(4-step)은 이 경우입니다.",
+       "shape": null
+      },
+      "8": {
+       "text": "use_y_neg=True: 같은 모델을 레퍼런스 없이 한 번 더 부릅니다. 그래서 step마다 2번 계산합니다.",
+       "shape": "(1, 16, 6, 90, 160)"
+      }
+     }
+    },
+    {
+     "title": "latent 업데이트와 디코딩",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 371,
+     "end": 380,
+     "lines": [
+      "    inputs_shared[\"latents\"] = self.scheduler.step(noise_pred, timestep, inputs_shared[\"latents\"], return_dict=False)[0]",
+      "",
+      "# post-denoising, pre-decoding processing logic",
+      "for unit in self.post_units:",
+      "    inputs_shared, _, _ = self.unit_runner(unit, self, inputs_shared, inputs_posi, inputs_nega)",
+      "# Decode",
+      "self.load_models_to_device(['vae'])",
+      "video = self.vae.decode(inputs_shared[\"latents\"], device=self.device, tiled=tiled, tile_size=tile_size, tile_stride=tile_stride)",
+      "if output_type == \"quantized\":",
+      "    video = self.vae_output_to_video(video)"
+     ],
+     "notes": {
+      "0": {
+       "text": "scheduler가 예측을 이용해 latent를 한 걸음 덜 노이즈한 상태로 바꿉니다. [0]은 돌려받은 묶음의 첫 번째 값입니다.",
+       "shape": null
+      },
+      "7": {
+       "text": "반복이 끝난 latent를 픽셀로 되돌립니다.",
+       "shape": "(1,16,6,90,160) → 21프레임 720×1280"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "cond",
+   "title": "노이즈와 레퍼런스 준비",
+   "goal": "컷은 무작위 노이즈에서 시작하고, 레퍼런스 이미지는 VAE로 latent가 됩니다. 글 인코딩은 다음 강의에서 봅니다.",
+   "part": "B. 조건 만들기",
+   "blocks": [
+    {
+     "title": "노이즈 만들기",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 409,
+     "end": 416,
+     "lines": [
+      "length = (num_frames - 1) // 4 + 1",
+      "if vace_reference_image is not None:",
+      "    f = len(vace_reference_image) if isinstance(vace_reference_image, list) else 1",
+      "    length += f",
+      "shape = (1, pipe.vae.model.z_dim, length, height // pipe.vae.upsampling_factor, width // pipe.vae.upsampling_factor)",
+      "noise = pipe.generate_noise(shape, seed=seed, rand_device=rand_device)",
+      "if vace_reference_image is not None:",
+      "    noise = torch.concat((noise[:, :, -f:], noise[:, :, :-f]), dim=2)"
+     ],
+     "notes": {
+      "0": {
+       "text": "// 는 나눗셈의 몫입니다. (21-1)//4+1 = 6. latent 프레임 수는 컷 수와 같아집니다.",
+       "shape": "6"
+      },
+      "4": {
+       "text": "만들 노이즈의 모양: (batch, 채널, 프레임, 높이/8, 너비/8).",
+       "shape": "(1, 16, 6, 90, 160)"
+      },
+      "5": {
+       "text": "seed가 같으면 같은 노이즈가 나옵니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "레퍼런스를 VAE latent로",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 534,
+     "end": 547,
+     "lines": [
+      "",
+      "context_images_ = []",
+      "for ref_img in context_images:",
+      "    if ref_img.size != (width, height):",
+      "        ref_img = resize_and_pad(ref_img, target_width=width, target_height=height)",
+      "    context_images_.append(ref_img)",
+      "",
+      "reference_latents = [pipe.preprocess_video([ref_img]) for ref_img in context_images_]",
+      "reference_latents = [pipe.vae.encode(ref_latents, device=pipe.device, tiled=tiled, tile_size=tile_size, tile_stride=tile_stride) for ref_latents in reference_latents]",
+      "reference_latents = torch.concat(reference_latents, dim=2)",
+      "",
+      "reference_latents = reference_latents.to(dtype=pipe.torch_dtype, device=pipe.device)",
+      "",
+      "return {\"context_y\": reference_latents, \"fuse_vae_embedding_in_latents\": False}"
+     ],
+     "notes": {
+      "2": {
+       "text": "크기가 다른 이미지는 다시 맞춥니다.",
+       "shape": null
+      },
+      "7": {
+       "text": "이미지 한 장을 '1프레임짜리 영상' tensor로 바꿉니다. 픽셀 값은 -1~1 범위가 됩니다.",
+       "shape": "각 (1, 3, 1, 720, 1280)"
+      },
+      "8": {
+       "text": "한 장씩 따로 인코딩합니다. 그래서 레퍼런스끼리는 섞이지 않은 채 latent가 됩니다.",
+       "shape": "각 (1, 16, 1, 90, 160)"
+      },
+      "9": {
+       "text": "2번 축(프레임)으로 이어 붙입니다.",
+       "shape": "(1, 16, 3, 90, 160)"
+      },
+      "13": {
+       "text": "context_y라는 이름으로 모델에 전달됩니다.",
+       "shape": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "text",
+   "title": "글 인코딩 (umT5)",
+   "goal": "문장 9개(인물 3 + 컷 6)를 각각 (512, 4096) 벡터로 바꿉니다. 문장마다 따로 처리되므로 컷 사이의 정보는 여기서 섞이지 않습니다.",
+   "part": "B. 조건 만들기",
+   "blocks": [
+    {
+     "title": "PromptEmbedder",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 459,
+     "end": 472,
+     "lines": [
+      "def encode_prompt(self, pipe: DreamShotPipeline, prompt):",
+      "    ids, mask = pipe.tokenizer(prompt, return_mask=True, add_special_tokens=True)",
+      "    ids = ids.to(pipe.device)",
+      "    mask = mask.to(pipe.device)",
+      "    seq_lens = mask.gt(0).sum(dim=1).long()",
+      "    prompt_emb = pipe.text_encoder(ids, mask)",
+      "    for i, v in enumerate(seq_lens):",
+      "        prompt_emb[i, v:] = 0",
+      "    return prompt_emb",
+      "",
+      "def process(self, pipe: DreamShotPipeline, prompt, positive) -> dict:",
+      "    pipe.load_models_to_device(self.onload_model_names)",
+      "    prompt_emb = self.encode_prompt(pipe, prompt)",
+      "    return {\"context\": prompt_emb}"
+     ],
+     "notes": {
+      "1": {
+       "text": "글을 토큰 번호로 바꿉니다. mask는 진짜 글자 자리가 1, 빈칸이 0입니다.",
+       "shape": "(9, 512)"
+      },
+      "2": {
+       "text": ".to(device)는 GPU로 옮깁니다.",
+       "shape": null
+      },
+      "4": {
+       "text": "문장마다 실제 길이: 0보다 큰 칸의 개수.",
+       "shape": "(9,)"
+      },
+      "5": {
+       "text": "umT5 실행.",
+       "shape": "(9, 512, 4096)"
+      },
+      "7": {
+       "text": "실제 길이 뒤는 0으로 지웁니다.",
+       "shape": null
+      },
+      "13": {
+       "text": "context라는 이름으로 저장됩니다. 모델 코드에서 context = 글 벡터입니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "WanTextEncoder.forward",
+     "file": "diffsynth/models/wan_video_text_encoder.py",
+     "start": 248,
+     "end": 258,
+     "lines": [
+      "def forward(self, ids, mask=None):",
+      "    x = self.token_embedding(ids)",
+      "    x = self.dropout(x)",
+      "    e = self.pos_embedding(x.size(1),",
+      "                           x.size(1)) if self.shared_pos else None",
+      "    for block in self.blocks:",
+      "        x = block(x, mask, pos_bias=e)",
+      "    x = self.norm(x)",
+      "    x = self.dropout(x)",
+      "    return x",
+      ""
+     ],
+     "notes": {
+      "1": {
+       "text": "번호마다 4096개의 숫자를 표에서 꺼냅니다.",
+       "shape": "(9, 512, 4096)"
+      },
+      "5": {
+       "text": "T5 block 24개를 통과합니다. 문장 안에서 토큰끼리 attention을 합니다.",
+       "shape": null
+      },
+      "7": {
+       "text": "마지막 정규화.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "T5 block 하나",
+     "file": "diffsynth/models/wan_video_text_encoder.py",
+     "start": 142,
+     "end": 148,
+     "lines": [
+      "def forward(self, x, mask=None, pos_bias=None):",
+      "    e = pos_bias if self.shared_pos else self.pos_embedding(",
+      "        x.size(1), x.size(1))",
+      "    x = fp16_clamp(x + self.attn(self.norm1(x), mask=mask, pos_bias=e))",
+      "    x = fp16_clamp(x + self.ffn(self.norm2(x)))",
+      "    return x",
+      ""
+     ],
+     "notes": {
+      "1": {
+       "text": "T5는 RoPE 대신, 토큰 간 거리에 따른 값을 attention 점수에 더합니다.",
+       "shape": null
+      },
+      "3": {
+       "text": "정규화 → self-attention → 원래 값에 더하기. 글 안에서만 보는 attention입니다.",
+       "shape": null
+      },
+      "4": {
+       "text": "토큰별 작은 신경망.",
+       "shape": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "vae",
+   "title": "VAE 안쪽: 4프레임씩 압축",
+   "goal": "'컷 하나 = latent 하나'가 가능한지 이해하려면 VAE의 시간 압축을 알아야 합니다. 첫 프레임은 혼자, 그 뒤는 4프레임씩 latent 하나가 되며, 시간 방향 convolution은 과거만 봅니다.",
+   "part": "B. 조건 만들기",
+   "blocks": [
+    {
+     "title": "WanVideoVAE.encode",
+     "file": "diffsynth/models/wan_video_vae.py",
+     "start": 1218,
+     "end": 1233,
+     "lines": [
+      "def encode(self, videos, device, tiled=False, tile_size=(34, 34), tile_stride=(18, 16)):",
+      "    videos = [video.to(\"cpu\") for video in videos]",
+      "    hidden_states = []",
+      "    for video in videos:",
+      "        video = video.unsqueeze(0)",
+      "        if tiled:",
+      "            tile_size = (tile_size[0] * self.upsampling_factor, tile_size[1] * self.upsampling_factor)",
+      "            tile_stride = (tile_stride[0] * self.upsampling_factor, tile_stride[1] * self.upsampling_factor)",
+      "            hidden_state = self.tiled_encode(video, device, tile_size, tile_stride)",
+      "        else:",
+      "            hidden_state = self.single_encode(video, device)",
+      "        hidden_state = hidden_state.squeeze(0)",
+      "        hidden_states.append(hidden_state)",
+      "    hidden_states = torch.stack(hidden_states)",
+      "    return hidden_states",
+      ""
+     ],
+     "notes": {
+      "3": {
+       "text": "batch의 영상을 하나씩 처리합니다.",
+       "shape": null
+      },
+      "5": {
+       "text": "메모리를 아끼려고 화면을 조각(tile)으로 나눠 인코딩하고 겹치는 부분을 섞습니다. 추론 스크립트는 tiled=True입니다.",
+       "shape": null
+      },
+      "8": {
+       "text": "조각별로 인코딩해 합친 latent.",
+       "shape": null
+      },
+      "13": {
+       "text": "다시 batch로 쌓습니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "프레임을 1 + 4 + 4 + …로 나눠 인코딩",
+     "file": "diffsynth/models/wan_video_vae.py",
+     "start": 984,
+     "end": 1009,
+     "lines": [
+      "def encode(self, x, scale):",
+      "    self.clear_cache()",
+      "    ## cache",
+      "    t = x.shape[2]",
+      "    iter_ = 1 + (t - 1) // 4",
+      "",
+      "    for i in range(iter_):",
+      "        self._enc_conv_idx = [0]",
+      "        if i == 0:",
+      "            out = self.encoder(x[:, :, :1, :, :],",
+      "                               feat_cache=self._enc_feat_map,",
+      "                               feat_idx=self._enc_conv_idx)",
+      "        else:",
+      "            out_ = self.encoder(x[:, :, 1 + 4 * (i - 1):1 + 4 * i, :, :],",
+      "                                feat_cache=self._enc_feat_map,",
+      "                                feat_idx=self._enc_conv_idx)",
+      "            out = torch.cat([out, out_], 2)",
+      "    mu, log_var = self.conv1(out).chunk(2, dim=1)",
+      "    if isinstance(scale[0], torch.Tensor):",
+      "        scale = [s.to(dtype=mu.dtype, device=mu.device) for s in scale]",
+      "        mu = (mu - scale[0].view(1, self.z_dim, 1, 1, 1)) * scale[1].view(",
+      "            1, self.z_dim, 1, 1, 1)",
+      "    else:",
+      "        scale = scale.to(dtype=mu.dtype, device=mu.device)",
+      "        mu = (mu - scale[0]) * scale[1]",
+      "    return mu"
+     ],
+     "notes": {
+      "4": {
+       "text": "몇 번에 나눠 넣을지. 21프레임이면 6번 → latent 6개.",
+       "shape": null
+      },
+      "9": {
+       "text": "첫 번째는 프레임 1장만.",
+       "shape": null
+      },
+      "13": {
+       "text": "그다음부터는 4장씩.",
+       "shape": null
+      },
+      "14": {
+       "text": "앞 묶음의 중간 결과를 저장해 다음 묶음이 이어서 봅니다.",
+       "shape": null
+      },
+      "16": {
+       "text": "시간축으로 이어 붙입니다.",
+       "shape": null
+      },
+      "17": {
+       "text": "채널 32개를 반으로 나눠 평균(16)과 분산(16). 여기서는 평균만 씁니다.",
+       "shape": "(1, 16, T, H/8, W/8)"
+      },
+      "25": {
+       "text": "이것이 latent입니다. 그 전에 채널별 평균·표준편차로 정규화합니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "CausalConv3d: 과거만 보는 convolution",
+     "file": "diffsynth/models/wan_video_vae.py",
+     "start": 33,
+     "end": 53,
+     "lines": [
+      "class CausalConv3d(nn.Conv3d):",
+      "    \"\"\"",
+      "    Causal 3d convolusion.",
+      "    \"\"\"",
+      "",
+      "    def __init__(self, *args, **kwargs):",
+      "        super().__init__(*args, **kwargs)",
+      "        self._padding = (self.padding[2], self.padding[2], self.padding[1],",
+      "                         self.padding[1], 2 * self.padding[0], 0)",
+      "        self.padding = (0, 0, 0)",
+      "",
+      "    def forward(self, x, cache_x=None):",
+      "        padding = list(self._padding)",
+      "        if cache_x is not None and self._padding[4] > 0:",
+      "            cache_x = cache_x.to(x.device)",
+      "            x = torch.cat([cache_x, x], dim=2)",
+      "            padding[4] -= cache_x.shape[2]",
+      "        x = F.pad(x, padding)",
+      "",
+      "        return super().forward(x)",
+      ""
+     ],
+     "notes": {
+      "0": {
+       "text": "PyTorch의 Conv3d를 물려받아 padding만 바꿉니다.",
+       "shape": null
+      },
+      "7": {
+       "text": "시간축 padding을 앞쪽(과거)에만 2배로 넣고 뒤쪽은 0.",
+       "shape": null
+      },
+      "15": {
+       "text": "이전 묶음의 마지막 프레임들을 앞에 붙입니다.",
+       "shape": null
+      },
+      "17": {
+       "text": "모자란 만큼 0으로 채웁니다. 결과적으로 어떤 시점의 출력도 미래 프레임을 보지 않습니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "decode: latent 하나씩 되돌리기",
+     "file": "diffsynth/models/wan_video_vae.py",
+     "start": 1011,
+     "end": 1034,
+     "lines": [
+      "def decode(self, z, scale):",
+      "    self.clear_cache()",
+      "    # z: [b,c,t,h,w]",
+      "    if isinstance(scale[0], torch.Tensor):",
+      "        scale = [s.to(dtype=z.dtype, device=z.device) for s in scale]",
+      "        z = z / scale[1].view(1, self.z_dim, 1, 1, 1) + scale[0].view(",
+      "            1, self.z_dim, 1, 1, 1)",
+      "    else:",
+      "        scale = scale.to(dtype=z.dtype, device=z.device)",
+      "        z = z / scale[1] + scale[0]",
+      "    iter_ = z.shape[2]",
+      "    x = self.conv2(z)",
+      "    for i in range(iter_):",
+      "        self._conv_idx = [0]",
+      "        if i == 0:",
+      "            out = self.decoder(x[:, :, i:i + 1, :, :],",
+      "                               feat_cache=self._feat_map,",
+      "                               feat_idx=self._conv_idx)",
+      "        else:",
+      "            out_ = self.decoder(x[:, :, i:i + 1, :, :],",
+      "                                feat_cache=self._feat_map,",
+      "                                feat_idx=self._conv_idx)",
+      "            out = torch.cat([out, out_], 2) # may add tensor offload",
+      "    return out"
+     ],
+     "notes": {
+      "0": {
+       "text": "encode의 반대입니다.",
+       "shape": null
+      },
+      "5": {
+       "text": "정규화를 되돌립니다.",
+       "shape": null
+      },
+      "10": {
+       "text": "latent 프레임 수만큼 반복.",
+       "shape": "6"
+      },
+      "15": {
+       "text": "첫 latent는 1프레임이 됩니다.",
+       "shape": null
+      },
+      "19": {
+       "text": "이후 latent 하나는 4프레임이 됩니다. 앞 결과를 cache로 이어받으므로 컷끼리 영향을 줍니다.",
+       "shape": null
+      },
+      "23": {
+       "text": "총 1 + 5×4 = 21프레임.",
+       "shape": "(1, 3, 21, 720, 1280)"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "build",
+   "title": "DiT의 부품",
+   "goal": "model_fn을 읽기 전에, DiT(WanModel)가 어떤 층들을 갖고 있는지 봅니다. 참고로 WanModel에도 forward가 있지만 DreamShot은 그것 대신 model_fn_wan_video가 부품을 직접 부릅니다.",
+   "part": "C. 모델 안",
+   "blocks": [
+    {
+     "title": "WanModel.__init__",
+     "file": "diffsynth/models/wan_video_dit.py",
+     "start": 354,
+     "end": 374,
+     "lines": [
+      "self.patch_embedding = nn.Conv3d(",
+      "    in_dim, dim, kernel_size=patch_size, stride=patch_size)",
+      "self.text_embedding = nn.Sequential(",
+      "    nn.Linear(text_dim, dim),",
+      "    nn.GELU(approximate='tanh'),",
+      "    nn.Linear(dim, dim)",
+      ")",
+      "self.time_embedding = nn.Sequential(",
+      "    nn.Linear(freq_dim, dim),",
+      "    nn.SiLU(),",
+      "    nn.Linear(dim, dim)",
+      ")",
+      "self.time_projection = nn.Sequential(",
+      "    nn.SiLU(), nn.Linear(dim, dim * 6))",
+      "self.blocks = nn.ModuleList([",
+      "    DiTBlock(has_image_input, dim, num_heads, ffn_dim, eps)",
+      "    for _ in range(num_layers)",
+      "])",
+      "self.head = Head(dim, out_dim, patch_size, eps)",
+      "head_dim = dim // num_heads",
+      "self.freqs = precompute_freqs_cis_3d(head_dim)"
+     ],
+     "notes": {
+      "0": {
+       "text": "latent 16채널의 (1,2,2) 칸을 5120차원 토큰 하나로.",
+       "shape": null
+      },
+      "2": {
+       "text": "Sequential은 층을 차례로 실행합니다. 글 4096 → 5120.",
+       "shape": null
+      },
+      "7": {
+       "text": "timestep을 표현하는 벡터(256)를 5120으로.",
+       "shape": null
+      },
+      "12": {
+       "text": "5120 → 6×5120. block의 shift·scale·gate 값이 됩니다.",
+       "shape": null
+      },
+      "14": {
+       "text": "DiTBlock 40개의 목록.",
+       "shape": null
+      },
+      "18": {
+       "text": "마지막에 토큰을 latent 값으로 바꾸는 층.",
+       "shape": null
+      },
+      "20": {
+       "text": "RoPE 회전값 표를 한 번만 만들어 둡니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "DiTBlock의 부품",
+     "file": "diffsynth/models/wan_video_dit.py",
+     "start": 251,
+     "end": 260,
+     "lines": [
+      "self.self_attn = SelfAttention(dim, num_heads, eps)",
+      "self.cross_attn = CrossShotAttention(",
+      "    dim, num_heads, eps, has_image_input=has_image_input)",
+      "self.norm1 = nn.LayerNorm(dim, eps=eps, elementwise_affine=False)",
+      "self.norm2 = nn.LayerNorm(dim, eps=eps, elementwise_affine=False)",
+      "self.norm3 = nn.LayerNorm(dim, eps=eps)",
+      "self.ffn = nn.Sequential(nn.Linear(dim, ffn_dim), nn.GELU(",
+      "    approximate='tanh'), nn.Linear(ffn_dim, dim))",
+      "self.modulation = nn.Parameter(torch.randn(1, 6, dim) / dim**0.5)",
+      "self.gate = GateModule()"
+     ],
+     "notes": {
+      "0": {
+       "text": "모든 프레임이 서로 보는 attention.",
+       "shape": null
+      },
+      "1": {
+       "text": "DreamShot이 바꾼 부분: 원래 Wan의 cross-attention 대신 프레임별 attention.",
+       "shape": null
+      },
+      "3": {
+       "text": "정규화 층 3개.",
+       "shape": null
+      },
+      "6": {
+       "text": "토큰별 신경망. 5120 → 13824 → 5120.",
+       "shape": null
+      },
+      "8": {
+       "text": "Parameter는 학습되는 숫자입니다. timestep 값에 더해지는 block마다의 기준값.",
+       "shape": "(1, 6, 5120)"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "forward",
+   "title": "모델의 forward",
+   "goal": "model_fn_wan_video 입니다. DreamShot의 구조가 가장 잘 드러나는 곳입니다. 이 함수 하나를 이해하면 전체 흐름이 보입니다.",
+   "part": "C. 모델 안",
+   "blocks": [
+    {
+     "title": "timestep·글 준비, 레퍼런스를 앞에 붙이기",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 879,
+     "end": 901,
+     "lines": [
+      "    t = dit.time_embedding(sinusoidal_embedding_1d(dit.freq_dim, timestep))",
+      "    t_mod = dit.time_projection(t).unflatten(1, (6, dit.dim))",
+      "",
+      "# import pdb; pdb.set_trace()",
+      "context = dit.text_embedding(context)",
+      "",
+      "x = latents",
+      "",
+      "# Image Embedding",
+      "if context_y is not None and dit.require_vae_embedding:",
+      "    x = torch.cat([context_y, x], dim=2)",
+      "",
+      "# expand neg_prompt",
+      "if x.shape[2] != context.shape[0]:",
+      "    context = torch.concat([context] * x.shape[2], dim=0)",
+      "",
+      "",
+      "if use_y_neg:",
+      "    x = x[:, :, reference_image_num:]",
+      "    context = context[reference_image_num:]",
+      "",
+      "",
+      "# Camera control"
+     ],
+     "notes": {
+      "0": {
+       "text": "지금의 timestep(숫자 하나)을 cos·sin 벡터로 바꾼 뒤 작은 신경망에 통과시킵니다.",
+       "shape": "(1, 5120)"
+      },
+      "1": {
+       "text": "6×5120으로 늘려 6칸으로 접습니다. block의 shift·scale·gate가 됩니다.",
+       "shape": "(1, 6, 5120)"
+      },
+      "4": {
+       "text": "글 벡터를 DiT의 너비(5120)로 바꾸는 작은 신경망입니다.",
+       "shape": "(9, 512, 4096) → (9, 512, 5120)"
+      },
+      "6": {
+       "text": "지금의 노이즈 섞인 컷 latent입니다.",
+       "shape": "(1, 16, 6, 90, 160)"
+      },
+      "10": {
+       "text": "DreamShot의 핵심 한 줄. 레퍼런스를 프레임 축의 앞에 붙입니다. 이후 모델은 9프레임짜리 영상처럼 다룹니다.",
+       "shape": "(1, 16, 9, 90, 160)"
+      },
+      "13": {
+       "text": "글 개수가 프레임 수와 다르면(negative 글 1개) 프레임 수만큼 복사합니다.",
+       "shape": null
+      },
+      "17": {
+       "text": "guidance용 '레퍼런스 없는' 계산입니다.",
+       "shape": null
+      },
+      "18": {
+       "text": "프레임 축에서 앞의 3개(레퍼런스)를 잘라 냅니다.",
+       "shape": "(1, 16, 6, 90, 160)"
+      },
+      "19": {
+       "text": "레퍼런스 설명 글도 같이 뺍니다.",
+       "shape": "(6, 512, 5120)"
+      }
+     }
+    },
+    {
+     "title": "토큰으로 자르고 RoPE 좌표 만들기",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 902,
+     "end": 912,
+     "lines": [
+      "x = dit.patchify(x, control_camera_latents_input)",
+      "",
+      "# Patchify",
+      "f, h, w = x.shape[2:]",
+      "x = rearrange(x, 'b c f h w -> b (f h w) c').contiguous()",
+      "",
+      "freqs = torch.cat([",
+      "    dit.freqs[0][:f].view(f, 1, 1, -1).expand(f, h, w, -1),",
+      "    dit.freqs[1][:h].view(1, h, 1, -1).expand(f, h, w, -1),",
+      "    dit.freqs[2][:w].view(1, 1, w, -1).expand(f, h, w, -1)",
+      "], dim=-1).reshape(f * h * w, 1, -1).to(x.device)"
+     ],
+     "notes": {
+      "0": {
+       "text": "Conv3d로 2×2 칸을 토큰 하나로 묶고, 채널을 5120으로 늘립니다.",
+       "shape": "(1, 5120, 9, 45, 80)"
+      },
+      "3": {
+       "text": "shape의 2번 이후 값을 세 변수에 나눠 담습니다.",
+       "shape": "f=9, h=45, w=80"
+      },
+      "4": {
+       "text": "3차원 격자를 토큰 한 줄로 폅니다. 9×45×80 = 32400. contiguous()는 메모리를 순서대로 다시 정리합니다.",
+       "shape": "(1, 32400, 5120)"
+      },
+      "6": {
+       "text": "토큰마다의 회전값을 만듭니다. 아래 세 줄이 t, h, w 몫입니다.",
+       "shape": null
+      },
+      "7": {
+       "text": "t 축: 앞에서 f개를 가져와, 모든 (h, w) 위치에 같은 값을 펼칩니다. -1은 '나머지는 알아서'.",
+       "shape": "(9, 45, 80, 22)"
+      },
+      "8": {
+       "text": "h 축: 행 번호에 따라 달라집니다.",
+       "shape": "(9, 45, 80, 21)"
+      },
+      "9": {
+       "text": "w 축: 열 번호에 따라 달라집니다.",
+       "shape": "(9, 45, 80, 21)"
+      },
+      "10": {
+       "text": "마지막 축으로 이어 붙인 뒤 토큰 순서대로 한 줄로 폅니다. dim=-1은 마지막 축.",
+       "shape": "(32400, 1, 64)"
+      }
+     }
+    },
+    {
+     "title": "block 40개를 통과하고 컷만 남기기",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 978,
+     "end": 998,
+     "lines": [
+      "                )",
+      "            else:",
+      "                x = block(x, context, t_mod, freqs)",
+      "",
+      "    if tea_cache is not None:",
+      "        tea_cache.store(x)",
+      "",
+      "x = dit.head(x, t)",
+      "if use_unified_sequence_parallel:",
+      "    if dist.is_initialized() and dist.get_world_size() > 1:",
+      "        x = get_sp_group().all_gather(x, dim=1)",
+      "        x = x[:, :-pad_shape] if pad_shape > 0 else x",
+      "",
+      "x = dit.unpatchify(x, (f, h, w))",
+      "",
+      "if context_y is not None and dit.require_vae_embedding and not use_y_neg:",
+      "    x = x[:, :, context_y.shape[2]:]",
+      "elif use_y_neg:",
+      "    x = x[:, :, context_image_num:]",
+      "",
+      "return x"
+     ],
+     "notes": {
+      "2": {
+       "text": "같은 모양을 유지한 채 block 40개를 차례로 통과합니다.",
+       "shape": "(1, 32400, 5120)"
+      },
+      "7": {
+       "text": "토큰 하나의 5120개 숫자를 2×2 latent 칸의 값(16×4=64개)으로 바꿉니다.",
+       "shape": "(1, 32400, 64)"
+      },
+      "13": {
+       "text": "토큰 줄을 다시 격자로 되돌립니다.",
+       "shape": "(1, 16, 9, 90, 160)"
+      },
+      "16": {
+       "text": "레퍼런스 자리의 출력은 버립니다. 컷 6개만 돌려줍니다.",
+       "shape": "(1, 16, 6, 90, 160)"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "rope",
+   "title": "3D RoPE",
+   "goal": "위치 정보를 회전각으로 만들고(precompute), query와 key를 그만큼 돌립니다(rope_apply). 복소수 곱셈이 '회전'이라는 점만 알면 됩니다.",
+   "part": "C. 모델 안",
+   "blocks": [
+    {
+     "title": "회전각 미리 계산하기",
+     "file": "diffsynth/models/wan_video_dit.py",
+     "start": 74,
+     "end": 88,
+     "lines": [
+      "def precompute_freqs_cis_3d(dim: int, end: int = 1024, theta: float = 10000.0):",
+      "    # 3d rope precompute",
+      "    f_freqs_cis = precompute_freqs_cis(dim - 2 * (dim // 3), end, theta)",
+      "    h_freqs_cis = precompute_freqs_cis(dim // 3, end, theta)",
+      "    w_freqs_cis = precompute_freqs_cis(dim // 3, end, theta)",
+      "    return f_freqs_cis, h_freqs_cis, w_freqs_cis",
+      "",
+      "",
+      "def precompute_freqs_cis(dim: int, end: int = 1024, theta: float = 10000.0):",
+      "    # 1d rope precompute",
+      "    freqs = 1.0 / (theta ** (torch.arange(0, dim, 2)",
+      "                   [: (dim // 2)].double() / dim))",
+      "    freqs = torch.outer(torch.arange(end, device=freqs.device), freqs)",
+      "    freqs_cis = torch.polar(torch.ones_like(freqs), freqs)  # complex64",
+      "    return freqs_cis"
+     ],
+     "notes": {
+      "0": {
+       "text": "def는 함수 정의. dim은 head 하나의 크기(128)입니다. 뒤의 값들은 기본값입니다.",
+       "shape": null
+      },
+      "2": {
+       "text": "t 축 몫: 128 - 2×42 = 44.",
+       "shape": null
+      },
+      "3": {
+       "text": "h 축 몫: 42.",
+       "shape": null
+      },
+      "4": {
+       "text": "w 축 몫: 42.",
+       "shape": null
+      },
+      "10": {
+       "text": "** 는 거듭제곱. 숫자 쌍마다 다른 회전 속도를 만듭니다. 앞쪽 쌍은 빠르게, 뒤쪽 쌍은 느리게 돕니다.",
+       "shape": "t: (22,)"
+      },
+      "12": {
+       "text": "outer: 위치(0~1023)와 속도의 모든 조합을 곱합니다. 결과[p, i] = p × 속도 i = 회전각.",
+       "shape": "(1024, 22)"
+      },
+      "13": {
+       "text": "각도를 '길이 1인 복소수'로 바꿉니다. 이 복소수를 곱하면 그 각도만큼 돌아갑니다.",
+       "shape": "(1024, 22) complex"
+      }
+     }
+    },
+    {
+     "title": "실제로 돌리기",
+     "file": "diffsynth/models/wan_video_dit.py",
+     "start": 91,
+     "end": 96,
+     "lines": [
+      "def rope_apply(x, freqs, num_heads):",
+      "    x = rearrange(x, \"b s (n d) -> b s n d\", n=num_heads)",
+      "    x_out = torch.view_as_complex(x.to(torch.float64).reshape(",
+      "        x.shape[0], x.shape[1], x.shape[2], -1, 2))",
+      "    x_out = torch.view_as_real(x_out * freqs).flatten(2)",
+      "    return x_out.to(x.dtype)"
+     ],
+     "notes": {
+      "1": {
+       "text": "5120을 head 40개 × 128로 나눕니다.",
+       "shape": "(1, 32400, 40, 128)"
+      },
+      "2": {
+       "text": "이웃한 숫자 2개를 복소수 1개로 봅니다(값은 그대로). 128개 → 64개. float64로 바꾼 것은 정밀도 때문입니다.",
+       "shape": "(1, 32400, 40, 64) complex"
+      },
+      "4": {
+       "text": "freqs를 곱해 회전한 뒤 다시 실수 2개씩으로 풀고, flatten(2)로 2번 축부터 한 줄로 만듭니다. freqs의 가운데 1은 모든 head에 같은 값을 쓴다는 뜻(broadcasting)입니다.",
+       "shape": "(1, 32400, 5120)"
+      },
+      "5": {
+       "text": "원래 자료형으로 돌려놓습니다.",
+       "shape": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "block",
+   "title": "DiT block",
+   "goal": "self-attention, cross-attention, FFN을 묶은 한 층입니다. timestep 정보가 shift·scale·gate라는 세 숫자 묶음으로 들어옵니다.",
+   "part": "C. 모델 안",
+   "blocks": [
+    {
+     "title": "DiTBlock.forward",
+     "file": "diffsynth/models/wan_video_dit.py",
+     "start": 262,
+     "end": 278,
+     "lines": [
+      "def forward(self, x, context, t_mod, freqs):",
+      "    has_seq = len(t_mod.shape) == 4",
+      "    chunk_dim = 2 if has_seq else 1",
+      "    # msa: multi-head self-attention  mlp: multi-layer perceptron",
+      "    shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = (",
+      "        self.modulation.to(dtype=t_mod.dtype, device=t_mod.device) + t_mod).chunk(6, dim=chunk_dim)",
+      "    if has_seq:",
+      "        shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = (",
+      "            shift_msa.squeeze(2), scale_msa.squeeze(2), gate_msa.squeeze(2),",
+      "            shift_mlp.squeeze(2), scale_mlp.squeeze(2), gate_mlp.squeeze(2),",
+      "        )",
+      "    input_x = modulate(self.norm1(x), shift_msa, scale_msa)",
+      "    x = self.gate(x, gate_msa, self.self_attn(input_x, freqs))",
+      "    x = x + self.cross_attn(self.norm3(x), context)",
+      "    input_x = modulate(self.norm2(x), shift_mlp, scale_mlp)",
+      "    x = self.gate(x, gate_mlp, self.ffn(input_x))",
+      "    return x"
+     ],
+     "notes": {
+      "0": {
+       "text": "입력: 토큰, 글, timestep 조절값, RoPE 회전값.",
+       "shape": null
+      },
+      "1": {
+       "text": "토큰마다 timestep이 다른 모델용 분기입니다. 여기서는 False.",
+       "shape": null
+      },
+      "5": {
+       "text": "학습된 값에 timestep 값을 더한 뒤 chunk(6)으로 6조각 냅니다.",
+       "shape": "(1, 6, 5120) → 6개의 (1, 1, 5120)"
+      },
+      "11": {
+       "text": "정규화한 뒤 x×(1+scale)+shift. timestep에 따라 입력을 조절합니다.",
+       "shape": null
+      },
+      "12": {
+       "text": "gate는 x + gate × 결과. 원래 x를 남겨 두고 attention 결과를 더합니다(residual).",
+       "shape": null
+      },
+      "13": {
+       "text": "글을 읽은 결과를 더합니다.",
+       "shape": null
+      },
+      "15": {
+       "text": "FFN은 토큰 하나하나를 따로 처리하는 작은 신경망입니다(5120 → 13824 → 5120).",
+       "shape": null
+      },
+      "16": {
+       "text": "들어온 것과 같은 모양이 나갑니다. 그래서 40개를 이어 붙일 수 있습니다.",
+       "shape": "(1, 32400, 5120)"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "selfattn",
+   "title": "self-attention",
+   "goal": "모든 레퍼런스·컷 토큰이 서로를 보는 곳입니다. 인물의 외형이 레퍼런스에서 컷으로 넘어오는 통로입니다.",
+   "part": "C. 모델 안",
+   "blocks": [
+    {
+     "title": "SelfAttention",
+     "file": "diffsynth/models/wan_video_dit.py",
+     "start": 123,
+     "end": 147,
+     "lines": [
+      "class SelfAttention(nn.Module):",
+      "    def __init__(self, dim: int, num_heads: int, eps: float = 1e-6):",
+      "        super().__init__()",
+      "        self.dim = dim",
+      "        self.num_heads = num_heads",
+      "        self.head_dim = dim // num_heads",
+      "",
+      "        self.q = nn.Linear(dim, dim)",
+      "        self.k = nn.Linear(dim, dim)",
+      "        self.v = nn.Linear(dim, dim)",
+      "        self.o = nn.Linear(dim, dim)",
+      "        self.norm_q = RMSNorm(dim, eps=eps)",
+      "        self.norm_k = RMSNorm(dim, eps=eps)",
+      "",
+      "        self.attn = AttentionModule(self.num_heads)",
+      "",
+      "    def forward(self, x, freqs):",
+      "        q = self.norm_q(self.q(x))",
+      "        k = self.norm_k(self.k(x))",
+      "        v = self.v(x)",
+      "        q = rope_apply(q, freqs, self.num_heads)",
+      "        k = rope_apply(k, freqs, self.num_heads)",
+      "        x = self.attn(q, k, v)",
+      "        return self.o(x)",
+      ""
+     ],
+     "notes": {
+      "0": {
+       "text": "nn.Module을 물려받으면 PyTorch의 '층'이 됩니다.",
+       "shape": null
+      },
+      "1": {
+       "text": "층을 만들 때 한 번 실행됩니다. 필요한 부품을 여기서 준비합니다. ': int'는 자료형 힌트일 뿐입니다.",
+       "shape": null
+      },
+      "5": {
+       "text": "5120 // 40 = 128.",
+       "shape": "128"
+      },
+      "7": {
+       "text": "토큰에서 query를 만드는 층. 가중치 모양은 (5120, 5120)입니다.",
+       "shape": null
+      },
+      "8": {
+       "text": "key를 만드는 층.",
+       "shape": null
+      },
+      "9": {
+       "text": "value를 만드는 층.",
+       "shape": null
+      },
+      "10": {
+       "text": "attention 결과를 마지막으로 한 번 더 변환하는 층.",
+       "shape": null
+      },
+      "11": {
+       "text": "query의 크기를 일정하게 맞춰 점수가 너무 커지지 않게 합니다.",
+       "shape": null
+      },
+      "16": {
+       "text": "층을 부르면 실행되는 함수입니다.",
+       "shape": null
+      },
+      "17": {
+       "text": "모든 토큰의 query와 key를 만듭니다.",
+       "shape": "(1, 32400, 5120)"
+      },
+      "19": {
+       "text": "value에는 RoPE를 하지 않습니다.",
+       "shape": null
+      },
+      "20": {
+       "text": "query에 위치 정보를 넣습니다.",
+       "shape": null
+      },
+      "21": {
+       "text": "key에도 넣습니다. 이제 점수에 위치 차이가 반영됩니다.",
+       "shape": null
+      },
+      "22": {
+       "text": "32400개 토큰이 32400개 토큰을 봅니다. 마스크가 없어 어느 프레임이든 볼 수 있습니다.",
+       "shape": "(1, 32400, 5120)"
+      },
+      "23": {
+       "text": "head를 합친 결과를 Linear에 한 번 통과시켜 돌려줍니다.",
+       "shape": "(1, 32400, 5120)"
+      }
+     }
+    },
+    {
+     "title": "flash_attention (라이브러리가 없을 때의 경로)",
+     "file": "diffsynth/models/wan_video_dit.py",
+     "start": 54,
+     "end": 60,
+     "lines": [
+      "else:",
+      "    q = rearrange(q, \"b s (n d) -> b n s d\", n=num_heads)",
+      "    k = rearrange(k, \"b s (n d) -> b n s d\", n=num_heads)",
+      "    v = rearrange(v, \"b s (n d) -> b n s d\", n=num_heads)",
+      "    x = F.scaled_dot_product_attention(q, k, v)",
+      "    x = rearrange(x, \"b n s d -> b s (n d)\", n=num_heads)",
+      "return x"
+     ],
+     "notes": {
+      "1": {
+       "text": "head를 앞 축으로 보냅니다. head마다 따로 attention을 계산하기 위해서입니다.",
+       "shape": "(1, 40, 32400, 128)"
+      },
+      "4": {
+       "text": "softmax(q·kᵀ/√128)·v 를 한 번에 계산하는 PyTorch 함수입니다.",
+       "shape": "(1, 40, 32400, 128)"
+      },
+      "5": {
+       "text": "head 40개의 결과를 다시 이어 붙입니다.",
+       "shape": "(1, 32400, 5120)"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "cross",
+   "title": "shot-wise cross-attention",
+   "goal": "그림 토큰이 글을 읽는 곳입니다. 프레임마다 자기 글만 읽도록, 프레임 축을 batch 축으로 옮기는 것이 요령입니다.",
+   "part": "C. 모델 안",
+   "blocks": [
+    {
+     "title": "CrossShotAttention.forward",
+     "file": "diffsynth/models/wan_video_dit.py",
+     "start": 205,
+     "end": 241,
+     "lines": [
+      "",
+      "        self.attn = AttentionModule(self.num_heads)",
+      "",
+      "    def forward(self, x: torch.Tensor, y: torch.Tensor):",
+      "        if self.has_image_input:",
+      "            img = y[:, 512:]",
+      "            ctx = y[:, :512]",
+      "        else:",
+      "            ctx = y",
+      "",
+      "        shot_num = y.shape[0]",
+      "        try:",
+      "            x = rearrange(x, 'b (f hw) c -> (b f) hw c', f=shot_num)",
+      "        except:",
+      "            import pdb; pdb.set_trace()",
+      "",
+      "        q = self.norm_q(self.q(x))",
+      "        k = self.norm_k(self.k(ctx))",
+      "        v = self.v(ctx)",
+      "        x = self.attn(q, k, v)",
+      "",
+      "",
+      "        if self.has_image_input:",
+      "            k_img = self.norm_k_img(self.k_img(img))",
+      "            v_img = self.v_img(img)",
+      "            y = flash_attention(q, k_img, v_img, num_heads=self.num_heads)",
+      "            x = x + y",
+      "",
+      "        x = rearrange(x, '(b f) hw c-> b (f hw) c', f=shot_num)",
+      "        return self.o(x)",
+      "",
+      "",
+      "class GateModule(nn.Module):",
+      "    def __init__(self,):",
+      "        super().__init__()",
+      "",
+      "    def forward(self, x, gate, residual):"
+     ],
+     "notes": {
+      "3": {
+       "text": "x는 그림 토큰, y는 글 벡터입니다.",
+       "shape": "x (1, 32400, 5120), y (9, 512, 5120)"
+      },
+      "4": {
+       "text": "T2V 14B에서는 False라서 ctx = y 만 실행됩니다.",
+       "shape": null
+      },
+      "10": {
+       "text": "글의 개수 = 프레임 수(레퍼런스 포함).",
+       "shape": "9"
+      },
+      "12": {
+       "text": "프레임 9개를 'batch 9개'로 바꿉니다. 그러면 batch i는 글 i하고만 attention을 합니다.",
+       "shape": "(9, 3600, 5120)"
+      },
+      "14": {
+       "text": "디버깅하려고 멈추는 코드가 남아 있는 것입니다. 정상 실행에서는 지나갑니다.",
+       "shape": null
+      },
+      "16": {
+       "text": "query는 그림에서.",
+       "shape": "(9, 3600, 5120)"
+      },
+      "17": {
+       "text": "key와",
+       "shape": "(9, 512, 5120)"
+      },
+      "18": {
+       "text": "value는 글에서 만듭니다.",
+       "shape": "(9, 512, 5120)"
+      },
+      "19": {
+       "text": "프레임마다 3600개 토큰이 512개 글 토큰을 봅니다. RoPE는 없습니다.",
+       "shape": "(9, 3600, 5120)"
+      },
+      "28": {
+       "text": "원래의 한 줄 모양으로 되돌립니다.",
+       "shape": "(1, 32400, 5120)"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "head",
+   "title": "출력층과 unpatchify",
+   "goal": "block을 다 지난 토큰 줄을 다시 latent 영상 모양으로 되돌립니다.",
+   "part": "C. 모델 안",
+   "blocks": [
+    {
+     "title": "Head.forward",
+     "file": "diffsynth/models/wan_video_dit.py",
+     "start": 310,
+     "end": 317,
+     "lines": [
+      "def forward(self, x, t_mod):",
+      "    if len(t_mod.shape) == 3:",
+      "        shift, scale = (self.modulation.unsqueeze(0).to(dtype=t_mod.dtype, device=t_mod.device) + t_mod.unsqueeze(2)).chunk(2, dim=2)",
+      "        x = (self.head(self.norm(x) * (1 + scale.squeeze(2)) + shift.squeeze(2)))",
+      "    else:",
+      "        shift, scale = (self.modulation.to(dtype=t_mod.dtype, device=t_mod.device) + t_mod).chunk(2, dim=1)",
+      "        x = (self.head(self.norm(x) * (1 + scale) + shift))",
+      "    return x"
+     ],
+     "notes": {
+      "1": {
+       "text": "토큰별 timestep을 쓰는 모델용. DreamShot은 else 쪽입니다.",
+       "shape": null
+      },
+      "5": {
+       "text": "여기서도 timestep으로 조절합니다(2조각).",
+       "shape": null
+      },
+      "6": {
+       "text": "Linear(5120 → 64). 64 = 16채널 × 1×2×2 칸.",
+       "shape": "(1, 32400, 64)"
+      }
+     }
+    },
+    {
+     "title": "unpatchify",
+     "file": "diffsynth/models/wan_video_dit.py",
+     "start": 395,
+     "end": 400,
+     "lines": [
+      "def unpatchify(self, x: torch.Tensor, grid_size: torch.Tensor):",
+      "    return rearrange(",
+      "        x, 'b (f h w) (x y z c) -> b c (f x) (h y) (w z)',",
+      "        f=grid_size[0], h=grid_size[1], w=grid_size[2],",
+      "        x=self.patch_size[0], y=self.patch_size[1], z=self.patch_size[2]",
+      "    )"
+     ],
+     "notes": {
+      "0": {
+       "text": "patchify의 반대입니다.",
+       "shape": null
+      },
+      "2": {
+       "text": "토큰 줄을 (f,h,w) 격자로, 64개 값을 1×2×2 칸과 16채널로 풀어 제자리에 놓습니다.",
+       "shape": "(1, 16, 9, 90, 160)"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "cfg",
+   "title": "reference-free CFG",
+   "goal": "'레퍼런스가 있을 때'와 '없을 때'의 예측 차이를 키워서 레퍼런스를 더 따르게 합니다.",
+   "part": "D. 결과 만들기와 학습",
+   "blocks": [
+    {
+     "title": "두 예측 합치기",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 340,
+     "end": 368,
+     "lines": [
+      "",
+      "if cfg_scale == 1.0 and img_cfg_scale != 1.0:",
+      "    noise_pred_img_nega = self.model_fn(**models, **inputs_shared, **inputs_posi, timestep=timestep, use_y_neg=True)",
+      "    img_cfg_scale_tensor = torch.full(",
+      "        noise_pred_img_nega.shape,",
+      "        img_cfg_scale,",
+      "        dtype=noise_pred_img_nega.dtype,",
+      "        device=noise_pred_img_nega.device",
+      "    )",
+      "    img_cfg_scale_tensor[:, :, no_role_indices] = 1.0",
+      "elif img_cfg_scale != 1.0:",
+      "    noise_pred_img_text_nega = self.model_fn(**models, **inputs_shared, **inputs_nega, timestep=timestep, use_y_neg=True)",
+      "    img_cfg_scale_tensor = torch.full(",
+      "        noise_pred_nega.shape,",
+      "        img_cfg_scale,",
+      "        dtype=noise_pred_nega.dtype,",
+      "        device=noise_pred_nega.device",
+      "    )",
+      "    img_cfg_scale_tensor[:, :, no_role_indices] = 1.0",
+      "",
+      "if cfg_scale != 1.0 and img_cfg_scale != 1.0:",
+      "    noise_pred = noise_pred_img_text_nega + img_cfg_scale_tensor * (noise_pred_nega - noise_pred_img_text_nega) + cfg_scale * (noise_pred_posi - noise_pred_nega)",
+      "elif cfg_scale == 1.0 and img_cfg_scale != 1.0:",
+      "    noise_pred = noise_pred_img_nega + img_cfg_scale_tensor * (noise_pred_posi - noise_pred_img_nega)",
+      "elif cfg_scale != 1.0:",
+      "    noise_pred = noise_pred_nega + cfg_scale * (noise_pred_posi - noise_pred_nega)",
+      "else:",
+      "    noise_pred = noise_pred_posi",
+      ""
+     ],
+     "notes": {
+      "1": {
+       "text": "기본 실행은 이 분기입니다.",
+       "shape": null
+      },
+      "3": {
+       "text": "예측과 같은 모양의 tensor를 1.5로 채웁니다.",
+       "shape": "(1, 16, 6, 90, 160)"
+      },
+      "9": {
+       "text": "인물이 없는 컷(프레임 번호)만 1.0으로. 그 컷은 강조하지 않습니다.",
+       "shape": null
+      },
+      "10": {
+       "text": "글 CFG까지 쓰는 경우(50-step 등).",
+       "shape": null
+      },
+      "21": {
+       "text": "세 예측을 합치는 식. 논문 식 (9)에 해당합니다.",
+       "shape": null
+      },
+      "23": {
+       "text": "기본 실행의 식: 없음 + 1.5 × (있음 − 없음). 곱셈은 칸끼리(element-wise)입니다.",
+       "shape": null
+      },
+      "25": {
+       "text": "일반적인 글 CFG.",
+       "shape": null
+      },
+      "27": {
+       "text": "guidance가 모두 꺼진 경우.",
+       "shape": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "sched",
+   "title": "scheduler: 4 step",
+   "goal": "모델은 '방향'만 예측합니다. 그 방향으로 얼마나 움직일지는 scheduler가 정합니다. DreamShot은 diffusers의 UniPC를 씁니다.",
+   "part": "D. 결과 만들기와 학습",
+   "blocks": [
+    {
+     "title": "scheduler 설정",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 33,
+     "end": 41,
+     "lines": [
+      "\"_class_name\": \"UniPCMultistepScheduler\",",
+      "\"_diffusers_version\": \"0.33.0.dev0\",",
+      "\"beta_end\": 0.02,",
+      "\"beta_schedule\": \"linear\",",
+      "\"beta_start\": 0.0001,",
+      "\"disable_corrector\": [],",
+      "\"dynamic_thresholding_ratio\": 0.995,",
+      "\"final_sigmas_type\": \"zero\",",
+      "\"flow_shift\": 3.0,"
+     ],
+     "notes": {
+      "0": {
+       "text": "UniPC는 적은 step에서도 정확하도록 이전 step의 예측을 함께 쓰는 방법입니다.",
+       "shape": null
+      },
+      "8": {
+       "text": "step을 노이즈가 많은 구간에 더 촘촘히 두는 값. 스크립트의 sigma_shift 인자는 쓰이지 않습니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "step 시각 정하기",
+     "file": "diffsynth/pipelines/dreamshot.py",
+     "start": 273,
+     "end": 275,
+     "lines": [
+      "# Scheduler",
+      "# self.scheduler.set_timesteps(num_inference_steps, denoising_strength=denoising_strength, shift=sigma_shift)",
+      "self.scheduler.set_timesteps(num_inference_steps)"
+     ],
+     "notes": {
+      "2": {
+       "text": "4개의 timestep을 만듭니다. 1000에 가까울수록 노이즈가 많은 상태입니다.",
+       "shape": null
+      }
+     }
+    },
+    {
+     "title": "한 걸음 이동",
+     "file": "diffsynth/diffusion/base_pipeline.py",
+     "start": 209,
+     "end": 215,
+     "lines": [
+      "def step(self, scheduler, latents, progress_id, noise_pred, input_latents=None, inpaint_mask=None, **kwargs):",
+      "    timestep = scheduler.timesteps[progress_id]",
+      "    if inpaint_mask is not None:",
+      "        noise_pred_expected = scheduler.return_to_timestep(scheduler.timesteps[progress_id], latents, input_latents)",
+      "        noise_pred = self.blend_with_mask(noise_pred_expected, noise_pred, inpaint_mask)",
+      "    latents_next = scheduler.step(noise_pred, timestep, latents)",
+      "    return latents_next"
+     ],
+     "notes": {
+      "1": {
+       "text": "지금이 몇 번째 step인지로 timestep을 찾습니다.",
+       "shape": null
+      },
+      "5": {
+       "text": "예측과 현재 latent로 다음 latent를 계산합니다.",
+       "shape": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "train",
+   "title": "학습 (공개된 범위)",
+   "goal": "DreamShot의 학습 코드와 RACL은 아직 공개되지 않았습니다(README의 'Release training code' 항목이 비어 있음). 저장소에 있는 것은 바탕 프레임워크의 일반 flow matching loss이며, 학습이 어떤 모양인지 보는 용도입니다.",
+   "part": "D. 결과 만들기와 학습",
+   "blocks": [
+    {
+     "title": "FlowMatchSFTLoss",
+     "file": "diffsynth/diffusion/loss.py",
+     "start": 5,
+     "end": 22,
+     "lines": [
+      "def FlowMatchSFTLoss(pipe: BasePipeline, **inputs):",
+      "    max_timestep_boundary = int(inputs.get(\"max_timestep_boundary\", 1) * len(pipe.scheduler.timesteps))",
+      "    min_timestep_boundary = int(inputs.get(\"min_timestep_boundary\", 0) * len(pipe.scheduler.timesteps))",
+      "",
+      "    timestep_id = torch.randint(min_timestep_boundary, max_timestep_boundary, (1,))",
+      "    timestep = pipe.scheduler.timesteps[timestep_id].to(dtype=pipe.torch_dtype, device=pipe.device)",
+      "",
+      "    noise = torch.randn_like(inputs[\"input_latents\"])",
+      "    inputs[\"latents\"] = pipe.scheduler.add_noise(inputs[\"input_latents\"], noise, timestep)",
+      "    training_target = pipe.scheduler.training_target(inputs[\"input_latents\"], noise, timestep)",
+      "",
+      "    models = {name: getattr(pipe, name) for name in pipe.in_iteration_models}",
+      "    noise_pred = pipe.model_fn(**models, **inputs, timestep=timestep)",
+      "",
+      "    loss = torch.nn.functional.mse_loss(noise_pred.float(), training_target.float())",
+      "    loss = loss * pipe.scheduler.training_weight(timestep)",
+      "    return loss",
+      ""
+     ],
+     "notes": {
+      "4": {
+       "text": "학습에서는 step을 순서대로 돌지 않고, 시각 하나를 무작위로 뽑습니다.",
+       "shape": null
+      },
+      "7": {
+       "text": "정답 latent와 같은 모양의 노이즈.",
+       "shape": null
+      },
+      "8": {
+       "text": "정답에 그 시각만큼 노이즈를 섞습니다. 이것이 모델 입력입니다.",
+       "shape": null
+      },
+      "9": {
+       "text": "맞혀야 할 값: flow matching에서는 '노이즈 − 정답' 방향.",
+       "shape": null
+      },
+      "12": {
+       "text": "추론과 같은 model_fn을 씁니다.",
+       "shape": null
+      },
+      "14": {
+       "text": "예측과 정답 차이의 제곱 평균.",
+       "shape": null
+      },
+      "15": {
+       "text": "시각마다 다른 가중치를 곱합니다.",
+       "shape": null
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "toy": {
+  "code": "\"\"\"DreamShot의 추론 흐름을 아주 작게 줄인 모형. 가중치는 무작위라 그림은 안 나오고, 모양(shape)과 흐름만 같습니다.\nCPU에서 1초 안에 끝납니다:  python study/toy_dreamshot.py      (필요: torch, einops)\n\"\"\"\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nfrom einops import rearrange\n\ntorch.manual_seed(0)\n\n# 실제 값 -> 모형 값\nC, DIM, HEADS, LAYERS = 4, 24, 2, 2     # 16, 5120, 40, 40\nR, N = 2, 3                             # 레퍼런스 2장, 컷 3개\nH, W = 4, 4                             # latent 크기 (실제 90 x 160)\nTEXT_LEN = 5                            # 글 길이 (실제 512)\n\n\n# ---------- 3D RoPE ----------\ndef freqs_1d(dim, end=64, theta=10000.0):\n    f = 1.0 / (theta ** (torch.arange(0, dim, 2).double() / dim))\n    f = torch.outer(torch.arange(end), f)               # (위치, dim/2) = 각도\n    return torch.polar(torch.ones_like(f), f)\n\n\ndef make_freqs(f, h, w):\n    d = DIM // HEADS\n    ft, fh, fw = freqs_1d(d - 2 * (d // 3)), freqs_1d(d // 3), freqs_1d(d // 3)\n    return torch.cat([ft[:f].view(f, 1, 1, -1).expand(f, h, w, -1),\n                      fh[:h].view(1, h, 1, -1).expand(f, h, w, -1),\n                      fw[:w].view(1, 1, w, -1).expand(f, h, w, -1)], dim=-1).reshape(f * h * w, 1, -1)\n\n\ndef rope_apply(x, freqs):\n    x = rearrange(x, \"b s (n d) -> b s n d\", n=HEADS)\n    c = torch.view_as_complex(x.double().reshape(*x.shape[:3], -1, 2))\n    return torch.view_as_real(c * freqs).flatten(2).float()\n\n\n# ---------- attention ----------\ndef attention(q, k, v):\n    q, k, v = (rearrange(t, \"b s (n d) -> b n s d\", n=HEADS) for t in (q, k, v))\n    return rearrange(F.scaled_dot_product_attention(q, k, v), \"b n s d -> b s (n d)\")\n\n\nclass SelfAttention(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.q, self.k, self.v, self.o = (nn.Linear(DIM, DIM) for _ in range(4))\n\n    def forward(self, x, freqs):                       # 모든 프레임의 토큰이 한 줄\n        q, k, v = rope_apply(self.q(x), freqs), rope_apply(self.k(x), freqs), self.v(x)\n        return self.o(attention(q, k, v))\n\n\nclass CrossShotAttention(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.q, self.k, self.v, self.o = (nn.Linear(DIM, DIM) for _ in range(4))\n\n    def forward(self, x, text):                        # text: (프레임 수, 글 길이, DIM)\n        f = text.shape[0]\n        x = rearrange(x, \"b (f hw) c -> (b f) hw c\", f=f)    # 프레임마다 따로\n        x = attention(self.q(x), self.k(text), self.v(text))\n        return self.o(rearrange(x, \"(b f) hw c -> b (f hw) c\", f=f))\n\n\nclass Block(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.self_attn, self.cross_attn = SelfAttention(), CrossShotAttention()\n        self.ffn = nn.Sequential(nn.Linear(DIM, DIM * 2), nn.GELU(), nn.Linear(DIM * 2, DIM))\n        self.n1, self.n2, self.n3 = nn.LayerNorm(DIM), nn.LayerNorm(DIM), nn.LayerNorm(DIM)\n\n    def forward(self, x, text, freqs):\n        x = x + self.self_attn(self.n1(x), freqs)\n        x = x + self.cross_attn(self.n2(x), text)\n        return x + self.ffn(self.n3(x))\n\n\nclass TinyDiT(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.patch = nn.Conv3d(C, DIM, kernel_size=(1, 2, 2), stride=(1, 2, 2))\n        self.blocks = nn.ModuleList(Block() for _ in range(LAYERS))\n        self.head = nn.Linear(DIM, C * 4)              # 토큰 -> 2x2 latent 칸\n\n    def forward(self, latents, refs, text, use_refs=True, show=False):\n        x = torch.cat([refs, latents], dim=2) if use_refs else latents\n        text = text if use_refs else text[R:]          # 레퍼런스 설명도 함께 뺌\n        if show: print(\"  이어 붙인 latent   \", tuple(x.shape))\n        x = self.patch(x)\n        f, h, w = x.shape[2:]\n        x = rearrange(x, \"b c f h w -> b (f h w) c\")\n        if show: print(\"  토큰 한 줄         \", tuple(x.shape), f\"= {f}프레임 x {h} x {w}\")\n        freqs = make_freqs(f, h, w)\n        if show: print(\"  RoPE 회전값        \", tuple(freqs.shape))\n        for block in self.blocks:\n            x = block(x, text, freqs)\n        x = rearrange(self.head(x), \"b (f h w) (x y c) -> b c f (h x) (w y)\", f=f, h=h, w=w, x=2, y=2)\n        out = x[:, :, -N:]                             # 컷 부분만 남김\n        if show: print(\"  출력(컷만)         \", tuple(out.shape))\n        return out\n\n\n@torch.no_grad()\ndef main():\n    model = TinyDiT()\n    refs = torch.randn(1, C, R, H, W)                  # VAE가 만든 레퍼런스 latent라고 가정\n    latents = torch.randn(1, C, N, H, W)               # 컷은 노이즈에서 시작\n    text = torch.randn(R + N, TEXT_LEN, DIM)           # [인물 설명 R개] + [컷 설명 N개]\n    steps, img_cfg = 4, 1.5\n    for i in range(steps):\n        print(f\"step {i}\")\n        with_ref = model(latents, refs, text, use_refs=True, show=i == 0)\n        without = model(latents, refs, text, use_refs=False, show=i == 0)\n        pred = without + img_cfg * (with_ref - without)          # reference-free CFG\n        latents = latents - pred / steps                         # 실제 코드는 UniPC scheduler\n    print(\"최종 latent\", tuple(latents.shape))\n\n    # 실험: 컷 2의 글만 바꾸면 cross-attention 출력은 컷 2에서만 달라진다\n    ca = model.blocks[0].cross_attn\n    x = torch.randn(1, (R + N) * 4, DIM)\n    other = text.clone()\n    other[R + 1] = torch.randn(TEXT_LEN, DIM)\n    diff = (ca(x, text) - ca(x, other)).abs().reshape(R + N, 4, DIM).sum((1, 2))\n    for name, d in zip([f\"레퍼런스{i + 1}\" for i in range(R)] + [f\"컷{i + 1}\" for i in range(N)], diff):\n        print(f\"  {name}: {'달라짐' if d > 1e-6 else '그대로'}\")\n\n\nif __name__ == \"__main__\":\n    main()",
+  "output": "step 0\n  이어 붙인 latent    (1, 4, 5, 4, 4)\n  토큰 한 줄          (1, 20, 24) = 5프레임 x 2 x 2\n  RoPE 회전값         (20, 1, 6)\n  출력(컷만)          (1, 4, 3, 4, 4)\n  이어 붙인 latent    (1, 4, 3, 4, 4)\n  토큰 한 줄          (1, 12, 24) = 3프레임 x 2 x 2\n  RoPE 회전값         (12, 1, 6)\n  출력(컷만)          (1, 4, 3, 4, 4)\nstep 1\nstep 2\nstep 3\n최종 latent (1, 4, 3, 4, 4)\n  레퍼런스1: 그대로\n  레퍼런스2: 그대로\n  컷1: 그대로\n  컷2: 달라짐\n  컷3: 그대로"
+ },
+ "quiz": [
+  {
+   "q": "x.shape가 (1, 16, 6, 90, 160)일 때 x[:, :, 3:]의 모양은?",
+   "options": [
+    "(1, 16, 3, 90, 160)",
+    "(1, 16, 6, 87, 160)",
+    "(1, 13, 6, 90, 160)"
+   ],
+   "answer": 0,
+   "why": "':' 두 개는 앞의 두 축을 그대로 두고, 3: 은 2번 축(프레임)에서 앞의 3개를 버립니다."
+  },
+  {
+   "q": "torch.cat([refs, x], dim=2)에서 refs가 (1,16,3,90,160), x가 (1,16,6,90,160)이면?",
+   "options": [
+    "(2, 16, 6, 90, 160)",
+    "(1, 16, 9, 90, 160)",
+    "(1, 32, 9, 90, 160)"
+   ],
+   "answer": 1,
+   "why": "dim=2 축의 길이만 3+6=9로 늘어납니다."
+  },
+  {
+   "q": "컷 6개를 만들 때 num_frames는?",
+   "options": [
+    "6",
+    "24",
+    "21"
+   ],
+   "answer": 2,
+   "why": "1 + (6-1)×4 = 21. 첫 latent는 1프레임, 나머지는 4프레임씩입니다."
+  },
+  {
+   "q": "720×1280 그림 한 프레임의 토큰 수는?",
+   "options": [
+    "3600",
+    "14400",
+    "921600"
+   ],
+   "answer": 0,
+   "why": "토큰 하나가 16×16 픽셀: 45 × 80 = 3600."
+  },
+  {
+   "q": "self-attention에서 컷 2의 토큰이 볼 수 있는 것은?",
+   "options": [
+    "컷 2 안의 토큰만",
+    "모든 레퍼런스와 컷의 토큰",
+    "레퍼런스 토큰만"
+   ],
+   "answer": 1,
+   "why": "마스크 없이 32400개 전체를 봅니다."
+  },
+  {
+   "q": "cross-attention에서 프레임이 자기 글만 읽게 만드는 방법은?",
+   "options": [
+    "글에 마스크를 씌운다",
+    "RoPE를 글에도 적용한다",
+    "프레임 축을 batch 축으로 옮긴다"
+   ],
+   "answer": 2,
+   "why": "rearrange 'b (f hw) c -> (b f) hw c'. batch끼리는 서로 보지 않습니다."
+  },
+  {
+   "q": "RoPE를 적용하는 것은?",
+   "options": [
+    "query와 key",
+    "key와 value",
+    "query, key, value 모두"
+   ],
+   "answer": 0,
+   "why": "점수(q·k)에만 위치를 반영합니다."
+  },
+  {
+   "q": "레퍼런스 자리의 모델 출력은 어떻게 되나?",
+   "options": [
+    "다음 step의 레퍼런스가 된다",
+    "버려진다",
+    "컷 출력과 평균낸다"
+   ],
+   "answer": 1,
+   "why": "x[:, :, context_y.shape[2]:]로 잘라 냅니다. 레퍼런스 latent는 처음 VAE가 만든 그대로 계속 쓰입니다."
+  },
+  {
+   "q": "기본 4-step 설정에서 모델(forward)은 모두 몇 번 실행되나?",
+   "options": [
+    "4번",
+    "8번",
+    "12번"
+   ],
+   "answer": 1,
+   "why": "step마다 '레퍼런스 있음'과 '없음' 2번씩, 4 step이므로 8번."
+  }
+ ]
+}
